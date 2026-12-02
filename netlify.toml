@@ -1,14 +1,23 @@
 [build]
   publish = "."
+  # The deploy gate: a homepage, sitemap, robots, llms.txt or deploy-config change
+  # that breaks a rule fails the build, so it never reaches kevinsmurdock.com.
+  command = "python3 scripts/validate_site.py && python3 scripts/check_deploy.py"
 
+# IndexNow ping on every production deploy (replaces netlify-plugin-submit-sitemap:
+# the Google and Bing sitemap-ping endpoints it called were retired).
 [[plugins]]
-  package = "netlify-plugin-submit-sitemap"
+  package = "/netlify/plugins/indexnow"
 
-  [plugins.inputs]
-    baseUrl = "https://kevinsmurdock.com"
-    sitemapPath = "/sitemap.xml"
-    ignorePeriod = 0
-    providers = [
-      "google",
-      "bing"
-    ]
+# Build tooling lives in the published folder; it is not part of the site.
+[[redirects]]
+  from = "/scripts/*"
+  to = "/404"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/netlify/*"
+  to = "/404"
+  status = 404
+  force = true
