@@ -56,8 +56,8 @@ REQUIRED_SNIPPETS = [
     "SCBIO Foundation",
     "There has been media coverage about legal matters.",
     "https://formspree.io/f/xgorwrnb",
-    "G-H3GVQ6M8LM",
-    "AW-18090292877",
+    "https://www.googletagmanager.com/gtag/js?id=AW-18090292877",
+    "gtag('config', 'AW-18090292877');",
     "https://www.linkedin.com/in/kevin-murdock-7a64a229/",
     "https://www.crunchbase.com/person/kevin-murdock-aa5f",
     "https://firstinandpunished.com",
@@ -103,6 +103,9 @@ FORBIDDEN = [
     "noindex",
     "no spin",
     "Plain facts",
+    # Retired GA4 property: its gtag loader answers 404 on every page view (Kevin PR SEO,
+    # 2026-12-03). The new GA4 id (K57) goes in beside the AW config when Kevin sends it.
+    "G-H3GVQ6M8LM",
 ]
 
 ROBOTS_EXPECTED = "User-agent: *\nAllow: /\n\nSitemap: https://kevinsmurdock.com/sitemap.xml\n"
