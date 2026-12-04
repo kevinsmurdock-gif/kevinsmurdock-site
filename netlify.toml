@@ -21,3 +21,10 @@
   to = "/404"
   status = 404
   force = true
+
+# Self-hosted fonts: a file never changes under the same name (family, subset,
+# weight in the name), so browsers keep it a year without asking again.
+[[headers]]
+  for = "/fonts/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
