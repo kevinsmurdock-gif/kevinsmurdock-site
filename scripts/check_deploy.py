@@ -5,7 +5,9 @@ Checks: the build command runs both gates; the IndexNow plugin is wired and the
 retired sitemap-ping plugin is gone; build tooling (/scripts/*, /netlify/*) is
 never served; the IndexNow key file is valid; og:image declares its real size;
 the IndexNow plugin behaves (scripts/indexnow_test.js); and fonts are
-self-hosted (no Google Fonts origin, every face present, ranged and cached).
+self-hosted (no Google Fonts origin, every face present, ranged and cached);
+every response carries the baseline security headers; and /404.html exists,
+noindex, links home and loads nothing third-party.
 
     python3 scripts/check_deploy.py              # the gate
     python3 scripts/check_deploy.py --self-test  # proves each rule can fail
@@ -22,8 +24,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def rules(toml: str, index: str, key: str, png: bytes, plugin_src: str) -> list[str]:
+def rules(toml: str, index: str, key: str, png: bytes, plugin_src: str, page404: str | None = None) -> list[str]:
     errs: list[str] = []
+    if page404 is None:
+        page404 = (ROOT / "404.html").read_text() if (ROOT / "404.html").is_file() else ""
     # Scan the config, not its explanatory comments.
     toml = "\n".join(l for l in toml.splitlines() if not l.lstrip().startswith("#"))
     m = re.search(r'^\s*command\s*=\s*"([^"]*)"', toml, re.M)
@@ -56,6 +60,54 @@ def rules(toml: str, index: str, key: str, png: bytes, plugin_src: str) -> list[
         if '<meta property="og:image:type" content="image/png">' not in index:
             errs.append("index.html must declare og:image:type image/png")
     errs += font_rules(toml, index)
+    errs += header_rules(toml)
+    errs += not_found_rules(page404, sitemap=(ROOT / "sitemap.xml").read_text())
+    return errs
+
+
+# Sent on every response by the "/*" headers block.
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": lambda v: v == "nosniff",
+    "Referrer-Policy": lambda v: v == "strict-origin-when-cross-origin",
+    "X-Frame-Options": lambda v: v in ("SAMEORIGIN", "DENY"),
+    "Permissions-Policy": lambda v: all(f"{f}=()" in v for f in ("camera", "microphone", "geolocation")),
+}
+
+
+def header_rules(toml: str) -> list[str]:
+    errs: list[str] = []
+    m = re.search(r'\[\[headers\]\]\s*for\s*=\s*"/\*"\s*\[headers\.values\](.*?)(?=\n\s*\[|\Z)', toml, re.S)
+    if not m:
+        return ['netlify.toml must send security headers on "/*"']
+    vals = dict(re.findall(r'^\s*([A-Za-z-]+)\s*=\s*"([^"]*)"', m.group(1), re.M))
+    for name, ok in SECURITY_HEADERS.items():
+        if name not in vals or not ok(vals[name]):
+            errs.append(f'"/*" header {name} missing or wrong (got {vals.get(name)!r})')
+    if "Content-Security-Policy" in vals:
+        errs.append('"/*" sets a Content-Security-Policy: the inline gtag + styles need a tested one, not this block')
+    return errs
+
+
+def not_found_rules(page: str, sitemap: str) -> list[str]:
+    """Netlify serves /404.html for any unknown path (and the /scripts/*, /netlify/* rules)."""
+    if not page:
+        return ["404.html is missing (unknown paths and /scripts/* would show Netlify's generic page)"]
+    errs: list[str] = []
+    if not re.search(r'<meta name="robots" content="noindex[^"]*">', page):
+        errs.append("404.html must be noindex")
+    if not re.search(r'<a [^>]*href="/"', page):
+        errs.append("404.html must link home")
+    if "Kevin S. Murdock" not in page.replace("<span>", "").replace("</span>", ""):
+        errs.append("404.html must carry the site name")
+    if re.search(r"<link[^>]*rel=\"canonical\"", page):
+        errs.append("404.html must not declare a canonical")
+    if re.search(r"fonts\.(googleapis|gstatic)\.com|googletagmanager", page):
+        errs.append("404.html loads a third-party origin (fonts are self-hosted; no tag on an error page)")
+    for u in re.findall(r"url\((/fonts/[^)]+)\)", page):
+        if not (ROOT / u.lstrip("/")).is_file():
+            errs.append(f"404.html font {u} does not exist")
+    if "404" in sitemap:
+        errs.append("sitemap.xml lists the 404 page")
     return errs
 
 
@@ -114,6 +166,7 @@ def current() -> tuple[str, str, str, bytes, str]:
 
 def self_test() -> int:
     toml, index, key, png, plug = current()
+    p404 = (ROOT / "404.html").read_text()
     base = rules(toml, index, key, png, plug)
     if base:
         print("self-test needs a clean tree first:", *base, sep="\n  ")
@@ -136,6 +189,17 @@ def self_test() -> int:
         "font file missing": (toml, index.replace("barlow-latin-400-normal.woff2", "barlow-latin-450-normal.woff2"), key, png, plug),
         "fonts not cached": (toml.replace("immutable", ""), index, key, png, plug),
         "font swap removed": (toml, index.replace("font-display: swap;", "font-display: block;", 1), key, png, plug),
+        "security headers block gone": (toml.replace('for = "/*"', 'for = "/x/*"'), index, key, png, plug),
+        "nosniff dropped": (toml.replace('X-Content-Type-Options = "nosniff"', ''), index, key, png, plug),
+        "framing allowed": (toml.replace('X-Frame-Options = "SAMEORIGIN"', 'X-Frame-Options = "ALLOWALL"'), index, key, png, plug),
+        "geolocation allowed": (toml.replace("geolocation=(), ", ""), index, key, png, plug),
+        "untested CSP added": (toml.replace('X-Content-Type-Options = "nosniff"', 'X-Content-Type-Options = "nosniff"\n    Content-Security-Policy = "default-src \'self\'"'), index, key, png, plug),
+        "404 page missing": (toml, index, key, png, plug, ""),
+        "404 indexable": (toml, index, key, png, plug, p404.replace('<meta name="robots" content="noindex">', '')),
+        "404 no link home": (toml, index, key, png, plug, p404.replace('href="/"', 'href="/x"')),
+        "404 loads Google Fonts": (toml, index, key, png, plug, p404.replace("</head>", '<link href="https://fonts.googleapis.com/css2?family=Barlow" rel="stylesheet">\n</head>')),
+        "404 font file missing": (toml, index, key, png, plug, p404.replace("barlow-latin-400-normal", "barlow-latin-450-normal")),
+        "404 has a canonical": (toml, index, key, png, plug, p404.replace("</head>", '<link rel="canonical" href="https://kevinsmurdock.com/404">\n</head>')),
     }
     red = 0
     for name, args in mutants.items():
@@ -161,7 +225,7 @@ def main() -> int:
     if errs:
         print("DEPLOY CONFIG GATE FAILED", *errs, sep="\n  ")
         return 1
-    print("PASSED deploy config gate (build command, IndexNow, tooling 404s, key, og:image size, self-hosted fonts)")
+    print("PASSED deploy config gate (build command, IndexNow, tooling 404s, key, og:image size, self-hosted fonts, security headers, 404 page)")
     return 0
 
 
