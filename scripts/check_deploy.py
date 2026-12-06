@@ -7,7 +7,8 @@ never served; the IndexNow key file is valid; og:image declares its real size;
 the IndexNow plugin behaves (scripts/indexnow_test.js); and fonts are
 self-hosted (no Google Fonts origin, every face present, ranged and cached);
 every response carries the baseline security headers; and /404.html exists,
-noindex, links home and loads nothing third-party.
+noindex, links home and loads nothing third-party; and the raster icons
+(favicon.ico 16/32/48, apple-touch-icon.png 180x180) exist and both pages link them.
 
     python3 scripts/check_deploy.py              # the gate
     python3 scripts/check_deploy.py --self-test  # proves each rule can fail
@@ -24,10 +25,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def rules(toml: str, index: str, key: str, png: bytes, plugin_src: str, page404: str | None = None) -> list[str]:
+def rules(toml: str, index: str, key: str, png: bytes, plugin_src: str, page404: str | None = None,
+          icons: tuple[bytes, bytes] | None = None) -> list[str]:
     errs: list[str] = []
     if page404 is None:
         page404 = (ROOT / "404.html").read_text() if (ROOT / "404.html").is_file() else ""
+    if icons is None:
+        icons = tuple((ROOT / n).read_bytes() if (ROOT / n).is_file() else b"" for n in ICON_FILES)
     # Scan the config, not its explanatory comments.
     toml = "\n".join(l for l in toml.splitlines() if not l.lstrip().startswith("#"))
     m = re.search(r'^\s*command\s*=\s*"([^"]*)"', toml, re.M)
@@ -62,6 +66,38 @@ def rules(toml: str, index: str, key: str, png: bytes, plugin_src: str, page404:
     errs += font_rules(toml, index)
     errs += header_rules(toml)
     errs += not_found_rules(page404, sitemap=(ROOT / "sitemap.xml").read_text())
+    errs += icon_rules(index, page404, *icons)
+    return errs
+
+
+# Raster icons beside favicon.svg: browsers without SVG favicons (older Safari, Edge
+# legacy, some crawlers) ask for /favicon.ico, and iOS asks for /apple-touch-icon.png
+# when the page is saved to a home screen or shared. Both are drawn from favicon.svg.
+ICON_FILES = ("favicon.ico", "apple-touch-icon.png")
+ICON_LINKS = ('<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">',
+              '<link rel="icon" href="/favicon.svg" type="image/svg+xml">',
+              '<link rel="apple-touch-icon" href="/apple-touch-icon.png">')
+
+
+def icon_rules(index: str, page404: str, ico: bytes, touch: bytes) -> list[str]:
+    errs: list[str] = []
+    if len(ico) < 6 or ico[:4] != b"\x00\x00\x01\x00":
+        errs.append("favicon.ico is missing or not an icon file")
+    else:
+        count = struct.unpack("<H", ico[4:6])[0]
+        sizes = {(ico[6 + 16 * i] or 256) for i in range(count) if len(ico) >= 6 + 16 * (i + 1)}
+        if not {16, 32, 48} <= sizes:
+            errs.append(f"favicon.ico must hold 16, 32 and 48 px images (has {sorted(sizes)})")
+    if len(touch) < 24 or touch[:8] != b"\x89PNG\r\n\x1a\n":
+        errs.append("apple-touch-icon.png is missing or not a PNG")
+    elif struct.unpack(">II", touch[16:24]) != (180, 180):
+        errs.append(f"apple-touch-icon.png must be 180x180 (is {struct.unpack('>II', touch[16:24])})")
+    if not (ROOT / "favicon.svg").is_file():
+        errs.append("favicon.svg is missing")
+    for name, page in (("index.html", index), ("404.html", page404)):
+        for tag in ICON_LINKS:
+            if page.count(tag) != 1:
+                errs.append(f"{name} must link {tag} exactly once")
     return errs
 
 
@@ -201,6 +237,18 @@ def self_test() -> int:
         "404 font file missing": (toml, index, key, png, plug, p404.replace("barlow-latin-400-normal", "barlow-latin-450-normal")),
         "404 has a canonical": (toml, index, key, png, plug, p404.replace("</head>", '<link rel="canonical" href="https://kevinsmurdock.com/404">\n</head>')),
     }
+    ico, touch = ((ROOT / n).read_bytes() for n in ICON_FILES)
+    icon_mutants = {
+        "favicon.ico missing": (b"", touch),
+        "favicon.ico without 48 px": (ico[:4] + struct.pack("<H", 2) + ico[6:], touch),
+        "apple-touch-icon missing": (ico, b""),
+        "apple-touch-icon wrong size": (ico, touch[:16] + struct.pack(">II", 152, 152) + touch[24:]),
+    }
+    for name, pair in icon_mutants.items():
+        mutants[name] = (toml, index, key, png, plug, None, pair)
+    mutants["index without apple-touch-icon link"] = (toml, index.replace(ICON_LINKS[2], ""), key, png, plug)
+    mutants["index without .ico link"] = (toml, index.replace(ICON_LINKS[0], ""), key, png, plug)
+    mutants["404 without icon links"] = (toml, index, key, png, plug, p404.replace(ICON_LINKS[0], "").replace(ICON_LINKS[2], ""))
     red = 0
     for name, args in mutants.items():
         got = rules(*args)
@@ -225,7 +273,7 @@ def main() -> int:
     if errs:
         print("DEPLOY CONFIG GATE FAILED", *errs, sep="\n  ")
         return 1
-    print("PASSED deploy config gate (build command, IndexNow, tooling 404s, key, og:image size, self-hosted fonts, security headers, 404 page)")
+    print("PASSED deploy config gate (build command, IndexNow, tooling 404s, key, og:image size, self-hosted fonts, security headers, 404 page, icons)")
     return 0
 
 
