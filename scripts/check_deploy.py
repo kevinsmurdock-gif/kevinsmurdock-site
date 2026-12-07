@@ -6,7 +6,8 @@ retired sitemap-ping plugin is gone; build tooling (/scripts/*, /netlify/*) is
 never served; the IndexNow key file is valid; og:image declares its real size;
 the IndexNow plugin behaves (scripts/indexnow_test.js); and fonts are
 self-hosted (no Google Fonts origin, every face present, ranged and cached);
-every response carries the baseline security headers; and /404.html exists,
+every response carries the baseline security headers and an enforced
+Content-Security-Policy derived from the pages' inline blocks (--print-csp); and /404.html exists,
 noindex, links home and loads nothing third-party; and the raster icons
 (favicon.ico 16/32/48, apple-touch-icon.png 180x180) exist and both pages link them.
 
@@ -65,6 +66,7 @@ def rules(toml: str, index: str, key: str, png: bytes, plugin_src: str, page404:
             errs.append("index.html must declare og:image:type image/png")
     errs += font_rules(toml, index)
     errs += header_rules(toml)
+    errs += csp_rules(toml, index, page404)
     errs += not_found_rules(page404, sitemap=(ROOT / "sitemap.xml").read_text())
     errs += icon_rules(index, page404, *icons)
     return errs
@@ -119,8 +121,107 @@ def header_rules(toml: str) -> list[str]:
     for name, ok in SECURITY_HEADERS.items():
         if name not in vals or not ok(vals[name]):
             errs.append(f'"/*" header {name} missing or wrong (got {vals.get(name)!r})')
-    if "Content-Security-Policy" in vals:
-        errs.append('"/*" sets a Content-Security-Policy: the inline gtag + styles need a tested one, not this block')
+    return errs
+
+
+# Content-Security-Policy (2026-12-07). The page's own inline <script>/<style> blocks run
+# only by sha256 hash (never 'unsafe-inline'); the one outside script origin is the Google
+# Ads tag (AW-18090292877), with the hosts Google documents for it; fonts stay self-hosted;
+# the contact form may post only to Formspree. Derived from index.html + 404.html:
+# `python3 scripts/check_deploy.py --print-csp` prints the exact line for netlify.toml.
+GOOGLE_TAG_SCRIPT = ("https://www.googletagmanager.com", "https://www.googleadservices.com",
+                     "https://www.google.com", "https://googleads.g.doubleclick.net",
+                     "https://pagead2.googlesyndication.com")
+GOOGLE_TAG_CONNECT = ("https://www.googletagmanager.com", "https://*.google-analytics.com",
+                      "https://*.analytics.google.com", "https://www.google.com",
+                      "https://googleads.g.doubleclick.net", "https://pagead2.googlesyndication.com",
+                      "https://www.googleadservices.com")
+GOOGLE_TAG_FRAME = ("https://td.doubleclick.net", "https://bid.g.doubleclick.net",
+                    "https://www.googletagmanager.com")
+FORM_TARGETS = ("https://formspree.io",)
+
+
+def _inline_blocks(page: str, tag: str) -> list[str]:
+    """Bodies of inline <script>/<style> blocks that the browser executes / applies.
+    JSON-LD and other data blocks are not run, so CSP does not apply to them."""
+    out = []
+    for attrs, body in re.findall(rf"<{tag}\b([^>]*)>(.*?)</{tag}>", page, re.S | re.I):
+        if tag == "script":
+            if re.search(r"\bsrc\s*=", attrs):
+                continue
+            t = re.search(r'type\s*=\s*"([^"]*)"', attrs)
+            if t and t.group(1).strip().lower() not in ("", "text/javascript", "module"):
+                continue
+        out.append(body)
+    return out
+
+
+def _hash(body: str) -> str:
+    import base64
+    import hashlib
+    return "'sha256-" + base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode() + "'"
+
+
+def expected_csp(index: str, page404: str) -> str:
+    scripts, styles = [], []
+    for page in (index, page404):
+        for b in _inline_blocks(page, "script"):
+            h = _hash(b)
+            if h not in scripts:
+                scripts.append(h)
+        for b in _inline_blocks(page, "style"):
+            h = _hash(b)
+            if h not in styles:
+                styles.append(h)
+    return "; ".join([
+        "default-src 'none'",
+        "script-src " + " ".join(scripts + list(GOOGLE_TAG_SCRIPT)),
+        "style-src " + " ".join(styles),
+        "font-src 'self'",
+        "img-src 'self' data: https:",
+        "connect-src 'self' " + " ".join(GOOGLE_TAG_CONNECT),
+        "frame-src " + " ".join(GOOGLE_TAG_FRAME),
+        "manifest-src 'self'",
+        "form-action 'self' " + " ".join(FORM_TARGETS),
+        "base-uri 'none'",
+        "frame-ancestors 'self'",
+    ])
+
+
+def csp_rules(toml: str, index: str, page404: str) -> list[str]:
+    errs: list[str] = []
+    m = re.search(r'\[\[headers\]\]\s*for\s*=\s*"/\*"\s*\[headers\.values\](.*?)(?=\n\s*\[|\Z)', toml, re.S)
+    vals = dict(re.findall(r'^\s*([A-Za-z-]+)\s*=\s*"([^"]*)"', m.group(1), re.M)) if m else {}
+    if "Content-Security-Policy-Report-Only" in vals:
+        errs.append('"/*" CSP must be enforced, not Report-Only')
+    got = vals.get("Content-Security-Policy")
+    if not got:
+        return errs + ['"/*" header Content-Security-Policy missing (run --print-csp)']
+    low = got.lower()
+    if "unsafe-inline" in low or "unsafe-eval" in low:
+        errs.append("CSP allows unsafe-inline / unsafe-eval")
+    for d in got.split(";"):
+        parts = d.split()
+        if parts and parts[0] in ("script-src", "style-src", "default-src", "form-action", "frame-src", "connect-src") \
+                and any(x in ("*", "https:", "http:") for x in parts[1:]):
+            errs.append(f"CSP {parts[0]} has a wildcard source")
+    want = expected_csp(index, page404)
+    if got != want:
+        errs.append("CSP does not match the pages' inline blocks (an edited block or a stale hash): "
+                    "run python3 scripts/check_deploy.py --print-csp and paste it into netlify.toml")
+    for name, page in (("index.html", index), ("404.html", page404)):
+        if re.search(r'\sstyle\s*=\s*"', page):
+            errs.append(f"{name} has a style=\"\" attribute (blocked by the CSP: use a class)")
+        if re.search(r"\son[a-z]+\s*=", page, re.I):
+            errs.append(f"{name} has an on*= handler (blocked by the CSP)")
+        if re.search(r'href\s*=\s*"\s*javascript:', page, re.I):
+            errs.append(f"{name} has a javascript: link (blocked by the CSP)")
+        for src in re.findall(r'<script\b[^>]*\bsrc\s*=\s*"([^"]*)"', page, re.I):
+            if src.startswith(("http:", "https:", "//")) and not src.startswith("https://www.googletagmanager.com/gtag/js?id="):
+                errs.append(f"{name} loads a third-party script {src} (only the Google tag is allowed)")
+        for action in re.findall(r'<form\b[^>]*\baction\s*=\s*"([^"]*)"', page, re.I):
+            if action.startswith(("http:", "https:", "//")) and not any(action.startswith(t + "/") for t in FORM_TARGETS):
+                errs.append(f"{name} form posts to {action}, outside the CSP form-action")
     return errs
 
 
@@ -229,7 +330,20 @@ def self_test() -> int:
         "nosniff dropped": (toml.replace('X-Content-Type-Options = "nosniff"', ''), index, key, png, plug),
         "framing allowed": (toml.replace('X-Frame-Options = "SAMEORIGIN"', 'X-Frame-Options = "ALLOWALL"'), index, key, png, plug),
         "geolocation allowed": (toml.replace("geolocation=(), ", ""), index, key, png, plug),
-        "untested CSP added": (toml.replace('X-Content-Type-Options = "nosniff"', 'X-Content-Type-Options = "nosniff"\n    Content-Security-Policy = "default-src \'self\'"'), index, key, png, plug),
+        "CSP missing": (re.sub(r'\n\s*Content-Security-Policy = "[^"]*"', '', toml), index, key, png, plug),
+        "CSP report-only": (toml.replace("Content-Security-Policy =", "Content-Security-Policy-Report-Only ="), index, key, png, plug),
+        "CSP unsafe-inline": (toml.replace("style-src ", "style-src 'unsafe-inline' "), index, key, png, plug),
+        "CSP script wildcard": (toml.replace("script-src ", "script-src * "), index, key, png, plug),
+        "CSP form-action to anywhere": (toml.replace("form-action 'self' https://formspree.io", "form-action https:"), index, key, png, plug),
+        "CSP frame-ancestors loosened": (toml.replace("frame-ancestors 'self'", "frame-ancestors *"), index, key, png, plug),
+        "inline script edited (stale hash)": (toml, index.replace("toggle.checked = false;", "toggle.checked = !1;", 1), key, png, plug),
+        "new inline script without hash": (toml, index.replace("</body>", "<script>alert(1)</script>\n</body>"), key, png, plug),
+        "inline style edited (stale hash)": (toml, index, key, png, plug, p404.replace("</style>", "a{color:red}</style>", 1)),
+        "style attribute": (toml, index.replace("<main", '<main style="color:red"', 1), key, png, plug),
+        "onclick handler": (toml, index.replace("<main", '<main onclick="x()"', 1), key, png, plug),
+        "javascript: link": (toml, index.replace("</body>", '<a href="javascript:void(0)">x</a>\n</body>'), key, png, plug),
+        "third-party script": (toml, index.replace("</body>", '<script src="https://cdn.example.com/x.js"></script>\n</body>'), key, png, plug),
+        "form posts elsewhere": (toml, index.replace("https://formspree.io/f/xgorwrnb", "https://example.com/f"), key, png, plug),
         "404 page missing": (toml, index, key, png, plug, ""),
         "404 indexable": (toml, index, key, png, plug, p404.replace('<meta name="robots" content="noindex">', '')),
         "404 no link home": (toml, index, key, png, plug, p404.replace('href="/"', 'href="/x"')),
@@ -269,11 +383,14 @@ def self_test() -> int:
 def main() -> int:
     if "--self-test" in sys.argv:
         return self_test()
+    if "--print-csp" in sys.argv:
+        print(f'    Content-Security-Policy = "{expected_csp((ROOT / "index.html").read_text(), (ROOT / "404.html").read_text())}"')
+        return 0
     errs = rules(*current()) + plugin_test()
     if errs:
         print("DEPLOY CONFIG GATE FAILED", *errs, sep="\n  ")
         return 1
-    print("PASSED deploy config gate (build command, IndexNow, tooling 404s, key, og:image size, self-hosted fonts, security headers, 404 page, icons)")
+    print("PASSED deploy config gate (build command, IndexNow, tooling 404s, key, og:image size, self-hosted fonts, security headers, CSP, 404 page, icons)")
     return 0
 
 

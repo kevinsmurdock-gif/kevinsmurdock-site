@@ -29,8 +29,13 @@
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
 
-# Baseline security headers on every response (no CSP: the page runs an inline
-# gtag snippet and inline styles; these four change nothing a visitor sees).
+# Baseline security headers on every response; these change nothing a visitor sees.
+# The Content-Security-Policy (2026-12-07) lets only the pages' own inline scripts and
+# styles run (by sha256 hash), the Google Ads tag load from Google's documented hosts,
+# fonts load from this site, and the contact form post only to Formspree. It is derived
+# from index.html + 404.html: after editing any inline <script> or <style>, run
+# `python3 scripts/check_deploy.py --print-csp` and replace the line below (the deploy
+# gate fails until they match).
 [[headers]]
   for = "/*"
   [headers.values]
@@ -38,3 +43,4 @@
     Referrer-Policy = "strict-origin-when-cross-origin"
     X-Frame-Options = "SAMEORIGIN"
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), interest-cohort=()"
+    Content-Security-Policy = "default-src 'none'; script-src 'sha256-foGljrMWOcn00KOrGvuCvS52i68MOA7Xl8B7YEb+O+c=' 'sha256-QrpRun/RmvtYUFR3KzqyK5L+N8dil0A8mvkTm3USUXs=' https://www.googletagmanager.com https://www.googleadservices.com https://www.google.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com; style-src 'sha256-WFOiv5dMiEEjCXgkDBpYSU4Dwmh3+UIUfe811hiTogk=' 'sha256-JoGZXEjpnJy3hxMM8IMnjNeU6Caono6Lwh/CZPhP/F4=' 'sha256-cO4tj6qJPzgOjved+TcHpMzqrTisVoP4kiKTitomUAM='; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://www.google.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com https://www.googleadservices.com; frame-src https://td.doubleclick.net https://bid.g.doubleclick.net https://www.googletagmanager.com; manifest-src 'self'; form-action 'self' https://formspree.io; base-uri 'none'; frame-ancestors 'self'"
