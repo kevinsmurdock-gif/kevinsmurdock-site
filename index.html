@@ -837,6 +837,7 @@
   .dark-card { background: var(--navy); border: 1px solid var(--gold-line); padding: 1.1rem 1.15rem; }
   .dark-card h3 { color: var(--text-on-navy); }
   .dark-card p { margin: 0; color: var(--muted-on-navy); }
+  .dark-card a { color: var(--gold-on-navy); text-underline-offset: 0.15em; }
   .year { margin: 2rem 0 0.8rem; color: var(--gold-text); font-size: 0.78rem; letter-spacing: 0.14em; text-transform: uppercase; }
   .year:first-of-type { margin-top: 0; }
   .press-grid, .venture-grid, .lab-grid { display: grid; gap: 0.85rem; }
@@ -900,9 +901,9 @@
   .site-footer { background: var(--paper); color: var(--muted); padding: 1.5rem 0 2rem; border-top: 1px solid var(--line); }
   .foot-brand { font-family: "Libre Baskerville", Georgia, serif; color: var(--ink); font-weight: 700; }
   .foot-brand span { color: var(--gold-text); }
-  .page-links, .official-links { display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; margin: 0.8rem 0; }
+  .page-links, .official-links { display: flex; flex-wrap: wrap; gap: 0 0.9rem; margin: 0.8rem 0; }
   .page-links a, .official-links a, .stack a, .venture a { color: var(--gold-text); }
-  .page-links a, .official-links a { text-underline-offset: 0.15em; }
+  .page-links a, .official-links a { display: inline-flex; align-items: center; min-height: 44px; text-underline-offset: 0.15em; }
   .updated { margin: 0.4rem 0 0; font-size: 0.92rem; }
   .sr-only {
     position: absolute;

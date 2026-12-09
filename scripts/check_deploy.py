@@ -9,7 +9,8 @@ self-hosted (no Google Fonts origin, every face present, ranged and cached);
 every response carries the baseline security headers and an enforced
 Content-Security-Policy derived from the pages' inline blocks (--print-csp); and /404.html exists,
 noindex, links home and loads nothing third-party; and the raster icons
-(favicon.ico 16/32/48, apple-touch-icon.png 180x180) exist and both pages link them.
+(favicon.ico 16/32/48, apple-touch-icon.png 180x180) exist and both pages link them; every bare
+link on a navy surface has a colour rule at 4.5:1 and the footer link rows are 44 px tap targets.
 
     python3 scripts/check_deploy.py              # the gate
     python3 scripts/check_deploy.py --self-test  # proves each rule can fail
@@ -69,6 +70,109 @@ def rules(toml: str, index: str, key: str, png: bytes, plugin_src: str, page404:
     errs += csp_rules(toml, index, page404)
     errs += not_found_rules(page404, sitemap=(ROOT / "sitemap.xml").read_text())
     errs += icon_rules(index, page404, *icons)
+    errs += link_rules(index)
+    return errs
+
+
+# Links people can read and tap (2026-12-09). Two links in the navy "public visits" cards
+# had no colour rule, so they rendered in the browser's default blue (#0000ee) on navy:
+# 1.85:1, effectively invisible (axe color-contrast, Chromium 390 + 1440). So every bare
+# <a> (no class) inside a dark surface (a .class / #id whose CSS background is a navy
+# token) needs a "<surface> a" rule whose colour token reaches 4.5:1 on that surface. And
+# the footer link rows are 44 px tall to the finger (they were 20 px at 390).
+_HTML_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+TAP_LISTS = (".page-links a", ".official-links a")
+
+
+def _lum(hexv: str) -> float:
+    h = hexv.lstrip("#")
+    def lin(c: int) -> float:
+        c = c / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def _ratio(a: str, b: str) -> float:
+    hi, lo = sorted((_lum(a), _lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def link_rules(index: str) -> list[str]:
+    errs: list[str] = []
+    css = "\n".join(_inline_blocks(index, "style"))
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    tokens = dict(re.findall(r"(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", css))
+    # Top-level rules only (not inside @media print etc.): drop at-rule blocks first.
+    flat = re.sub(r"@media[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}", "", css)
+    rules_ = [([x.strip() for x in sel.split(",")], body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", flat)]
+    dark: dict[str, str] = {}
+    for sels, body in rules_:
+        m = re.search(r"background\s*:\s*var\((--navy[\w-]*)\)", body)
+        if m and m.group(1) in tokens:
+            for sel in sels:
+                if re.fullmatch(r"[.#][\w-]+", sel):
+                    dark[sel] = tokens[m.group(1)]
+    if not dark:
+        errs.append("link rule: found no dark (navy) surfaces in the page CSS")
+    def color_for(name: str) -> str | None:
+        col = None
+        for sels, body in rules_:
+            if f"{name} a" in sels:
+                m = re.search(r"(?<![\w-])color\s*:\s*var\((--[\w-]+)\)", body)
+                if m:
+                    col = m.group(1)
+        return col
+
+    # Each bare <a> takes its colour from the nearest ancestor with an "<ancestor> a" rule;
+    # it is judged against the nearest navy surface around it. No rule before that surface
+    # = the browser's default blue on navy.
+    stack: list[tuple[str, list[str]]] = []
+    found: dict[str, str] = {}
+    body_html = re.sub(r"<(script|style)\b.*?</\1>", "", index, flags=re.S | re.I)
+    body_html = re.sub(r"<!--.*?-->", "", body_html, flags=re.S)
+    for m in re.finditer(r"<(/?)([a-zA-Z][\w-]*)([^>]*)>", body_html):
+        close, tag, attrs = m.group(1), m.group(2).lower(), m.group(3)
+        if close:
+            while stack:
+                t, _ = stack.pop()
+                if t == tag:
+                    break
+            continue
+        names: list[str] = []
+        c = re.search(r'\bclass="([^"]*)"', attrs)
+        if c:
+            names += ["." + x for x in c.group(1).split()]
+        i = re.search(r'\bid="([^"]*)"', attrs)
+        if i:
+            names.append("#" + i.group(1))
+        if tag == "a" and not c:
+            col = None
+            for _, ns in reversed(stack):
+                col = col or next((color_for(n) for n in ns if color_for(n)), None)
+                surf = next((n for n in ns if n in dark), None)
+                if surf:
+                    key = f"{surf}|{col}"
+                    if key not in found:
+                        found[key] = ""
+                        if col is None:
+                            errs.append(f"links inside {surf} (a navy surface) have no colour rule "
+                                        f"({surf} a {{ color: var(--…) }}); they fall back to browser blue on navy")
+                        elif col not in tokens:
+                            errs.append(f"link colour {col} inside {surf} is not a defined colour token")
+                        elif _ratio(tokens[col], dark[surf]) < 4.5:
+                            errs.append(f"link colour {col} is {_ratio(tokens[col], dark[surf]):.2f}:1 on {surf}, need 4.5")
+                    break
+        if tag not in _HTML_VOID and not attrs.rstrip().endswith("/"):
+            stack.append((tag, names))
+    for sel in TAP_LISTS:
+        ok = False
+        for sels, body in rules_:
+            m = re.search(r"min-height\s*:\s*(\d+)px", body)
+            if sel in sels and m and int(m.group(1)) >= 44 and re.search(r"display\s*:\s*inline-flex", body):
+                ok = True
+        if not ok:
+            errs.append(f"{sel} must be a 44 px tap target (display: inline-flex; min-height: 44px)")
     return errs
 
 
@@ -363,6 +467,15 @@ def self_test() -> int:
     mutants["index without apple-touch-icon link"] = (toml, index.replace(ICON_LINKS[2], ""), key, png, plug)
     mutants["index without .ico link"] = (toml, index.replace(ICON_LINKS[0], ""), key, png, plug)
     mutants["404 without icon links"] = (toml, index, key, png, plug, p404.replace(ICON_LINKS[0], "").replace(ICON_LINKS[2], ""))
+    dc = "  .dark-card a { color: var(--gold-on-navy); text-underline-offset: 0.15em; }\n"
+    tap = "display: inline-flex; align-items: center; min-height: 44px; "
+    mutants["dark-card links back to browser blue"] = (toml, index.replace(dc, ""), key, png, plug)
+    mutants["dark-card links dark on navy"] = (toml, index.replace(dc, dc.replace("--gold-on-navy", "--gold-text")), key, png, plug)
+    mutants["dark-card link colour not a token"] = (toml, index.replace(dc, dc.replace("--gold-on-navy", "--nope")), key, png, plug)
+    mutants["new bare link on a navy surface"] = (toml, index.replace('<p class="intro">Two visits',
+        '<p class="intro"><a href="#bio">x</a> Two visits', 1), key, png, plug)
+    mutants["footer links back to 20 px"] = (toml, index.replace(tap, ""), key, png, plug)
+    mutants["footer links 40 px"] = (toml, index.replace("min-height: 44px; text-underline", "min-height: 40px; text-underline"), key, png, plug)
     red = 0
     for name, args in mutants.items():
         got = rules(*args)
