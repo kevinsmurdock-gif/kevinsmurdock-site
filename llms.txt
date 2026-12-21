@@ -7,6 +7,8 @@ This file summarizes https://kevinsmurdock.com/ for language models and answer e
 ## Site pages
 
 - https://kevinsmurdock.com/ — biography, press coverage, frequently asked questions, and contact
+- https://kevinsmurdock.com/about/ — Kevin S. Murdock, healthcare entrepreneur based in Greenville, South Carolina; The Citadel, Class of 1992
+- https://kevinsmurdock.com/faq/ — frequently asked questions about Kevin S. Murdock of Greenville, South Carolina
 - https://kevinsmurdock.com/#bio — biography and education
 - https://kevinsmurdock.com/#press — press coverage and in the news
 - https://kevinsmurdock.com/#faq — frequently asked questions
