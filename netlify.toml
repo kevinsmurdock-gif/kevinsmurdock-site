@@ -22,6 +22,12 @@
   status = 404
   force = true
 
+# Keep the background inquiry copy same-origin under connect-src 'self'.
+[[redirects]]
+  from = "/api/pr-site-form"
+  to = "https://app.rep-os.ai/webhook/pr-site-form"
+  status = 200
+
 # Self-hosted fonts: a file never changes under the same name (family, subset,
 # weight in the name), so browsers keep it a year without asking again.
 [[headers]]
@@ -43,4 +49,4 @@
     Referrer-Policy = "strict-origin-when-cross-origin"
     X-Frame-Options = "SAMEORIGIN"
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), interest-cohort=()"
-    Content-Security-Policy = "default-src 'none'; script-src 'sha256-foGljrMWOcn00KOrGvuCvS52i68MOA7Xl8B7YEb+O+c=' 'sha256-QrpRun/RmvtYUFR3KzqyK5L+N8dil0A8mvkTm3USUXs=' https://www.googletagmanager.com https://www.googleadservices.com https://www.google.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com; style-src 'sha256-WFOiv5dMiEEjCXgkDBpYSU4Dwmh3+UIUfe811hiTogk=' 'sha256-+EKlL3AZtCXfoKZfgmhnZPjKuS46eKJw1C3bhwgewfE=' 'sha256-cO4tj6qJPzgOjved+TcHpMzqrTisVoP4kiKTitomUAM='; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://www.google.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com https://www.googleadservices.com; frame-src https://td.doubleclick.net https://bid.g.doubleclick.net https://www.googletagmanager.com; manifest-src 'self'; form-action 'self' https://formspree.io; base-uri 'none'; frame-ancestors 'self'"
+    Content-Security-Policy = "default-src 'none'; script-src 'sha256-foGljrMWOcn00KOrGvuCvS52i68MOA7Xl8B7YEb+O+c=' 'sha256-QrpRun/RmvtYUFR3KzqyK5L+N8dil0A8mvkTm3USUXs=' 'sha256-CSDS4iDyxevscyX8DXPUnQfcR+t3y/fcXDpfzhac6hs=' https://www.googletagmanager.com https://www.googleadservices.com https://www.google.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com; style-src 'sha256-WFOiv5dMiEEjCXgkDBpYSU4Dwmh3+UIUfe811hiTogk=' 'sha256-+EKlL3AZtCXfoKZfgmhnZPjKuS46eKJw1C3bhwgewfE=' 'sha256-cO4tj6qJPzgOjved+TcHpMzqrTisVoP4kiKTitomUAM='; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://www.google.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com https://www.googleadservices.com; frame-src https://td.doubleclick.net https://bid.g.doubleclick.net https://www.googletagmanager.com; manifest-src 'self'; form-action 'self' https://formspree.io; base-uri 'none'; frame-ancestors 'self'"
