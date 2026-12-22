@@ -1204,6 +1204,7 @@
           </div>
         </div>
         <form action="https://formspree.io/f/xgorwrnb" method="POST">
+          <input type="text" name="_gotcha" hidden inert aria-hidden="true" tabindex="-1" autocomplete="off">
           <label for="name">Your Name</label>
           <input id="name" name="name" type="text" autocomplete="name" placeholder="Full name" required>
           <label for="email">Your Email</label>
@@ -1278,6 +1279,26 @@
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape") toggle.checked = false;
   });
+})();
+</script>
+<script>
+(function () {
+  var URL_ = '/api/pr-site-form';
+  function val(f, n) { var e = f.elements[n]; return e && typeof e.value === 'string' ? e.value : ''; }
+  document.addEventListener('submit', function (ev) {
+    var f = ev.target;
+    if (!f || !/formspree\.io/.test(f.getAttribute('action') || '')) return;
+    try {
+      var p = new URLSearchParams();
+      p.set('name', val(f, 'name') || [val(f, 'first_name'), val(f, 'last_name')].join(' ').trim());
+      p.set('email', val(f, 'email') || val(f, '_replyto'));
+      p.set('phone', val(f, 'phone'));
+      p.set('message', val(f, 'message'));
+      p.set('page', location.href.split('#')[0]);
+      p.set('_gotcha', val(f, '_gotcha'));
+      fetch(URL_, { method: 'POST', body: p, keepalive: true, mode: 'cors', credentials: 'omit' }).catch(function () {});
+    } catch (e) { /* never block the real submit */ }
+  }, true);
 })();
 </script>
 </body>
