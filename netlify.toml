@@ -39,7 +39,7 @@
 # The Content-Security-Policy (2026-12-07) lets only the pages' own inline scripts and
 # styles run (by sha256 hash), the Google Ads tag load from Google's documented hosts,
 # fonts load from this site, and the contact form post only to Formspree. It is derived
-# from index.html + 404.html: after editing any inline <script> or <style>, run
+# from index.html, 404.html, about/index.html and faq/index.html: after editing any inline <script> or <style>, run
 # `python3 scripts/check_deploy.py --print-csp` and replace the line below (the deploy
 # gate fails until they match).
 [[headers]]

@@ -144,6 +144,66 @@ FAQ_REQUIRED = [
     "What did Premier Medical Laboratory Services do during COVID-19?",
 ]
 
+ABOUT = ROOT / "about" / "index.html"
+FAQ = ROOT / "faq" / "index.html"
+PRESS = ROOT / "press" / "index.html"
+
+# New /about/ and /faq/ pages stay on the Dec 20, 2026 Option A facts only.
+SUBPAGE_FORBIDDEN = [
+    "Premier Medical Laboratory Services",
+    "COVID",
+    "COVID-19",
+    "COVID testing",
+    "FDA",
+    "Diversified Medical Healthcare",
+    "DMH",
+    "CPT Medical",
+    "Vessel Medical",
+    "OnGen",
+    "Consent Judgment",
+    "attorney",
+    "Attorney",
+    "indictment",
+    "lawsuit",
+    "bankruptcy",
+    "/press/",
+    "/css/site.css",
+    "fonts.googleapis.com",
+    "fonts.gstatic.com",
+]
+
+ABOUT_REQUIRED = [
+    "Kevin S. Murdock",
+    "Kevin Murdock",
+    "Kevin Scott Murdock",
+    "healthcare entrepreneur",
+    "Greenville, South Carolina",
+    "The Citadel",
+    "Class of 1992",
+    "Kevin S. Murdock of Greenville, South Carolina (The Citadel, Class of 1992) is not the Miami-based Kevin Murdock associated with Growth &amp; Exit Partners, Stanford, or McKinsey.",
+    "https://kevinsmurdock.com/",
+    "https://www.googletagmanager.com/gtag/js?id=AW-18090292877",
+    "gtag('config', 'AW-18090292877');",
+]
+
+FAQ_PAGE_REQUIRED = [
+    "Who is Kevin S. Murdock?",
+    "Where is Kevin S. Murdock based?",
+    "Where did Kevin S. Murdock study?",
+    "Is this the same person as the Miami-based Kevin Murdock?",
+    "What is the official website for Kevin S. Murdock?",
+    "How can I contact Kevin S. Murdock?",
+    "Kevin S. Murdock of Greenville, South Carolina (The Citadel, Class of 1992) is not the Miami-based Kevin Murdock associated with Growth &amp; Exit Partners, Stanford, or McKinsey.",
+    "https://kevinsmurdock.com/",
+    "https://www.googletagmanager.com/gtag/js?id=AW-18090292877",
+    "gtag('config', 'AW-18090292877');",
+]
+
+CLEAN_PERSON_DESCRIPTION = (
+    "Kevin S. Murdock is a healthcare entrepreneur based in Greenville, "
+    "South Carolina, and a member of The Citadel, Class of 1992."
+)
+
 
 def lin(channel: float) -> float:
     c = channel / 255
@@ -261,6 +321,103 @@ def meta(parser: Parser, *, name: str = "", prop: str = "") -> str:
         if prop and p == prop:
             return content
     return ""
+
+
+def visible_text(html_fragment: str) -> str:
+    text = re.sub(r"<[^>]+>", "", html_fragment)
+    text = text.replace("&amp;", "&").replace("&rsquo;", "’").replace("&mdash;", "—").replace("&middot;", "·")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def validate_subpage(path: Path, canonical: str, expected_title: str, required: list[str], failures: list[str], *, expect_faq: bool) -> None:
+    def check(ok: bool, message: str) -> None:
+        if not ok:
+            failures.append(message)
+
+    html = path.read_text(encoding="utf-8")
+    label = str(path.relative_to(ROOT))
+    for snippet in required:
+        check(snippet in html, f"{label} missing required text: {snippet[:80]}")
+    lowered = html.lower()
+    for bad in SUBPAGE_FORBIDDEN:
+        check(bad.lower() not in lowered, f"{label} contains forbidden string: {bad}")
+    check("css/site.css" not in html, f"{label} must use inline hashed styles, not /css/site.css")
+    parser = Parser()
+    parser.feed(html)
+    title = "".join(parser.title_parts).strip()
+    check(title == expected_title, f"{label} unexpected title: {title}")
+    check(parser.h1_count == 1, f"{label} expected one visible h1, found {parser.h1_count}")
+    check(parser.has_main and parser.has_header and parser.has_footer and parser.has_nav, f"{label} missing landmark")
+    check(parser.skip, f"{label} skip link missing")
+    description = meta(parser, name="description")
+    check(50 <= len(description) <= 160, f"{label} description length {len(description)}")
+    check(meta(parser, prop="og:description") == description, f"{label} og:description mismatch")
+    check(meta(parser, name="twitter:description") == description, f"{label} twitter:description mismatch")
+    page_canonical = next((href for rel, href in parser.links if rel == "canonical"), "")
+    check(page_canonical == canonical, f"{label} canonical {page_canonical}")
+    check(meta(parser, prop="og:url") == canonical, f"{label} og:url mismatch")
+    check(meta(parser, prop="og:title") == title, f"{label} og:title mismatch")
+    check(meta(parser, name="twitter:title") == title, f"{label} twitter:title mismatch")
+    check(meta(parser, name="robots") == "index, follow", f"{label} robots meta is not index, follow")
+    check("/about/" in parser.hrefs, f"{label} nav missing /about/")
+    check("/faq/" in parser.hrefs, f"{label} nav missing /faq/")
+    check("/#press" in parser.hrefs, f"{label} Press nav should point to the homepage press section")
+    ids = set(parser.ids)
+    for href in parser.hrefs:
+        if href.startswith("#") and href != "#":
+            check(href[1:] in ids, f"{label} broken in-page link {href}")
+    previous = 0
+    for level, text in parser.headings:
+        check(level <= previous + 1, f"{label} heading level skips to h{level}: {text}")
+        previous = level
+    check(len(parser.scripts) == 1, f"{label} expected one JSON-LD script")
+    try:
+        data = json.loads(parser.scripts[0][1]) if parser.scripts else {}
+    except json.JSONDecodeError as exc:
+        failures.append(f"{label} JSON-LD did not parse: {exc}")
+        data = {}
+    dumped = json.dumps(data)
+    for bad in SUBPAGE_FORBIDDEN:
+        check(bad.lower() not in dumped.lower(), f"{label} JSON-LD contains forbidden string: {bad}")
+    graph = data.get("@graph", [])
+    person = next((node for node in graph if node.get("@type") == "Person"), None)
+    page = next((node for node in graph if node.get("@type") == "WebPage"), None)
+    website = next((node for node in graph if node.get("@type") == "WebSite"), None)
+    check(person is not None, f"{label} Person node missing")
+    check(page is not None, f"{label} WebPage node missing")
+    check(website is not None, f"{label} WebSite node missing")
+    if person:
+        check(person.get("name") == "Kevin S. Murdock", f"{label} schema name mismatch")
+        check(person.get("alternateName") == ["Kevin Murdock", "Kevin Scott Murdock"], f"{label} schema alternateName mismatch")
+        check(person.get("jobTitle") == "Healthcare Entrepreneur", f"{label} schema jobTitle mismatch")
+        check(person.get("description") == CLEAN_PERSON_DESCRIPTION, f"{label} schema description mismatch")
+        check(person.get("alumniOf", {}).get("name") == "The Citadel", f"{label} schema alumni mismatch")
+        check("Greenville" in person.get("homeLocation", {}).get("name", ""), f"{label} schema location mismatch")
+        check("sameAs" not in person, f"{label} schema sameAs is outside the approved clean facts")
+    if page:
+        check(page.get("url") == canonical, f"{label} WebPage url mismatch")
+        check(page.get("dateModified") == "2026-12-20", f"{label} schema dateModified is not the real edit date")
+        check(page.get("description") == description, f"{label} WebPage description mismatch")
+    if expect_faq:
+        faq_page = next((node for node in graph if node.get("@type") == "FAQPage"), None)
+        check(faq_page is not None, f"{label} FAQPage node missing")
+        faq_section = re.search(r'<section id="faq".*?</section>', html, flags=re.S)
+        check(faq_section is not None, f"{label} visible FAQ section missing")
+        visible: list[tuple[str, str]] = []
+        if faq_section:
+            pairs = re.findall(r"<h3>(.*?)</h3>\s*<p>(.*?)</p>", faq_section.group(0), flags=re.S)
+            for question, answer in pairs:
+                visible.append((visible_text(question), visible_text(answer)))
+        schema_qs = (faq_page or {}).get("mainEntity") or []
+        check(len(schema_qs) == len(visible), f"{label} FAQPage has {len(schema_qs)} questions, page has {len(visible)}")
+        for schema_q, visible_pair in zip(schema_qs, visible):
+            name = schema_q.get("name", "")
+            answer = (schema_q.get("acceptedAnswer") or {}).get("text", "")
+            check(name == visible_pair[0], f"{label} FAQ schema question mismatch: {name!r} != {visible_pair[0]!r}")
+            check(answer == visible_pair[1], f"{label} FAQ schema answer mismatch for {name}")
+    else:
+        check(all(node.get("@type") != "FAQPage" for node in graph), f"{label} should not carry FAQPage schema")
+        check(all(node.get("@type") != "NewsArticle" for node in graph), f"{label} should not carry NewsArticle schema")
 
 
 def main() -> int:
@@ -399,6 +556,9 @@ def main() -> int:
         check("https://kevinsmurdock.com/" in llms, "llms.txt does not link the homepage")
         check("https://kevinsmurdock.com/#press" in llms, "llms.txt does not link the press section")
         check("https://kevinsmurdock.com/#faq" in llms, "llms.txt does not link the FAQ section")
+        check("https://kevinsmurdock.com/about/" in llms, "llms.txt does not link /about/")
+        check("https://kevinsmurdock.com/faq/" in llms, "llms.txt does not link /faq/")
+        check("https://kevinsmurdock.com/press/" not in llms, "llms.txt must not publish /press/")
         for url in SOURCE_URLS:
             check(url in llms, f"llms.txt missing source {url}")
         check("The Citadel Class of 1992" in llms, "llms.txt missing Citadel Class of 1992")
@@ -437,7 +597,21 @@ def main() -> int:
     check("<lastmod>2026-11-10</lastmod>" in sitemap, "sitemap lastmod is not the real content-change date")
     check("<changefreq>weekly</changefreq>" in sitemap, "sitemap changefreq changed")
     check("<priority>1.0</priority>" in sitemap, "sitemap priority changed")
-    check(sitemap.count("<loc>") == 1, "sitemap should still list only the homepage")
+    check("<loc>https://kevinsmurdock.com/about/</loc>" in sitemap, "sitemap missing /about/")
+    check("<loc>https://kevinsmurdock.com/faq/</loc>" in sitemap, "sitemap missing /faq/")
+    check("<loc>https://kevinsmurdock.com/press/</loc>" not in sitemap, "sitemap must not list /press/")
+    check("<lastmod>2026-12-20</lastmod>" in sitemap, "sitemap lastmod for the new pages is not the real content-change date")
+    check(sitemap.count("<loc>") == 3, "sitemap should list the homepage, /about/, and /faq/")
+    check('href="/about/"' in html, "homepage About nav should point to /about/")
+    check('href="/faq/"' in html, "homepage FAQ nav should point to /faq/")
+    check('href="#press"' in html, "homepage Press nav should stay on the homepage press section")
+    check(not PRESS.exists(), "/press/ must not be published in this change")
+    check(ABOUT.exists(), "about/index.html missing")
+    check(FAQ.exists(), "faq/index.html missing")
+    if ABOUT.exists():
+        validate_subpage(ABOUT, "https://kevinsmurdock.com/about/", "About Kevin S. Murdock | Greenville, South Carolina", ABOUT_REQUIRED, failures, expect_faq=False)
+    if FAQ.exists():
+        validate_subpage(FAQ, "https://kevinsmurdock.com/faq/", "FAQ | Kevin S. Murdock | Greenville, South Carolina", FAQ_PAGE_REQUIRED, failures, expect_faq=True)
     check(OG.exists() and OG.read_bytes().startswith(b"\x89PNG"), "og-image.png missing or not a PNG")
     check(OG.stat().st_size < 400_000, "og image unexpectedly large")
     check((ROOT / "favicon.svg").exists(), "favicon missing")

@@ -200,7 +200,12 @@ def icon_rules(index: str, page404: str, ico: bytes, touch: bytes) -> list[str]:
         errs.append(f"apple-touch-icon.png must be 180x180 (is {struct.unpack('>II', touch[16:24])})")
     if not (ROOT / "favicon.svg").is_file():
         errs.append("favicon.svg is missing")
-    for name, page in (("index.html", index), ("404.html", page404)):
+    pages = [("index.html", index), ("404.html", page404)]
+    for rel in ("about/index.html", "faq/index.html"):
+        path = ROOT / rel
+        if path.is_file():
+            pages.append((rel, path.read_text(encoding="utf-8")))
+    for name, page in pages:
         for tag in ICON_LINKS:
             if page.count(tag) != 1:
                 errs.append(f"{name} must link {tag} exactly once")
@@ -231,7 +236,8 @@ def header_rules(toml: str) -> list[str]:
 # Content-Security-Policy (2026-12-07). The page's own inline <script>/<style> blocks run
 # only by sha256 hash (never 'unsafe-inline'); the one outside script origin is the Google
 # Ads tag (AW-18090292877), with the hosts Google documents for it; fonts stay self-hosted;
-# the contact form may post only to Formspree. Derived from index.html + 404.html:
+# the contact form may post only to Formspree. Derived from index.html, 404.html,
+# about/index.html and faq/index.html:
 # `python3 scripts/check_deploy.py --print-csp` prints the exact line for netlify.toml.
 GOOGLE_TAG_SCRIPT = ("https://www.googletagmanager.com", "https://www.googleadservices.com",
                      "https://www.google.com", "https://googleads.g.doubleclick.net",
@@ -266,9 +272,18 @@ def _hash(body: str) -> str:
     return "'sha256-" + base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode() + "'"
 
 
+def _published_pages(index: str, page404: str) -> list[tuple[str, str]]:
+    pages = [("index.html", index), ("404.html", page404)]
+    for rel in ("about/index.html", "faq/index.html"):
+        path = ROOT / rel
+        if path.is_file():
+            pages.append((rel, path.read_text(encoding="utf-8")))
+    return pages
+
+
 def expected_csp(index: str, page404: str) -> str:
     scripts, styles = [], []
-    for page in (index, page404):
+    for _name, page in _published_pages(index, page404):
         for b in _inline_blocks(page, "script"):
             h = _hash(b)
             if h not in scripts:
@@ -313,13 +328,17 @@ def csp_rules(toml: str, index: str, page404: str) -> list[str]:
     if got != want:
         errs.append("CSP does not match the pages' inline blocks (an edited block or a stale hash): "
                     "run python3 scripts/check_deploy.py --print-csp and paste it into netlify.toml")
-    for name, page in (("index.html", index), ("404.html", page404)):
+    for name, page in _published_pages(index, page404):
         if re.search(r'\sstyle\s*=\s*"', page):
             errs.append(f"{name} has a style=\"\" attribute (blocked by the CSP: use a class)")
         if re.search(r"\son[a-z]+\s*=", page, re.I):
             errs.append(f"{name} has an on*= handler (blocked by the CSP)")
         if re.search(r'href\s*=\s*"\s*javascript:', page, re.I):
             errs.append(f"{name} has a javascript: link (blocked by the CSP)")
+        if re.search(r'href\s*=\s*"/css/site\.css"', page):
+            errs.append(f"{name} loads /css/site.css (blocked by the hashed style-src CSP)")
+        if re.search(r"fonts\.(googleapis|gstatic)\.com", page):
+            errs.append(f"{name} loads Google Fonts (fonts are self-hosted in /fonts/)")
         for src in re.findall(r'<script\b[^>]*\bsrc\s*=\s*"([^"]*)"', page, re.I):
             if src.startswith(("http:", "https:", "//")) and not src.startswith("https://www.googletagmanager.com/gtag/js?id="):
                 errs.append(f"{name} loads a third-party script {src} (only the Google tag is allowed)")
