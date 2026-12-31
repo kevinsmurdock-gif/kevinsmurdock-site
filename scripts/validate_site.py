@@ -329,7 +329,7 @@ def visible_text(html_fragment: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def validate_subpage(path: Path, canonical: str, expected_title: str, required: list[str], failures: list[str], *, expect_faq: bool) -> None:
+def validate_subpage(path: Path, canonical: str, expected_title: str, required: list[str], failures: list[str], *, expect_faq: bool, crumb_name: str) -> None:
     def check(ok: bool, message: str) -> None:
         if not ok:
             failures.append(message)
@@ -394,6 +394,21 @@ def validate_subpage(path: Path, canonical: str, expected_title: str, required: 
         check(person.get("alumniOf", {}).get("name") == "The Citadel", f"{label} schema alumni mismatch")
         check("Greenville" in person.get("homeLocation", {}).get("name", ""), f"{label} schema location mismatch")
         check("sameAs" not in person, f"{label} schema sameAs is outside the approved clean facts")
+    # BreadcrumbList (2026-12-30): one trail, Home > this page, linked from the WebPage, so a
+    # search result can show "kevinsmurdock.com > About" instead of a bare URL. Nothing visible.
+    crumbs = [node for node in graph if node.get("@type") == "BreadcrumbList"]
+    check(len(crumbs) == 1, f"{label} expected one BreadcrumbList, found {len(crumbs)}")
+    if len(crumbs) == 1:
+        trail = crumbs[0].get("itemListElement") or []
+        check([item.get("position") for item in trail] == [1, 2], f"{label} breadcrumb positions are not 1, 2")
+        check([item.get("@type") for item in trail] == ["ListItem", "ListItem"], f"{label} breadcrumb items are not ListItem")
+        if len(trail) == 2:
+            check(trail[0].get("name") == "Home" and trail[0].get("item") == "https://kevinsmurdock.com/", f"{label} breadcrumb does not start at Home")
+            check(trail[1].get("item") == canonical, f"{label} breadcrumb does not end at the page itself")
+            check(trail[1].get("name") == crumb_name, f"{label} breadcrumb name {trail[1].get('name')!r} is not {crumb_name!r}")
+            check(f">{crumb_name}</a>" in html, f"{label} breadcrumb name {crumb_name!r} is not the page's nav link text")
+        check(crumbs[0].get("@id") == canonical + "#breadcrumb", f"{label} breadcrumb @id mismatch")
+        check((page or {}).get("breadcrumb", {}).get("@id") == canonical + "#breadcrumb", f"{label} WebPage does not point to its breadcrumb")
     if page:
         check(page.get("url") == canonical, f"{label} WebPage url mismatch")
         check(page.get("dateModified") == "2026-12-20", f"{label} schema dateModified is not the real edit date")
@@ -609,9 +624,9 @@ def main() -> int:
     check(ABOUT.exists(), "about/index.html missing")
     check(FAQ.exists(), "faq/index.html missing")
     if ABOUT.exists():
-        validate_subpage(ABOUT, "https://kevinsmurdock.com/about/", "About Kevin S. Murdock | Greenville, South Carolina", ABOUT_REQUIRED, failures, expect_faq=False)
+        validate_subpage(ABOUT, "https://kevinsmurdock.com/about/", "About Kevin S. Murdock | Greenville, South Carolina", ABOUT_REQUIRED, failures, expect_faq=False, crumb_name="About")
     if FAQ.exists():
-        validate_subpage(FAQ, "https://kevinsmurdock.com/faq/", "FAQ | Kevin S. Murdock | Greenville, South Carolina", FAQ_PAGE_REQUIRED, failures, expect_faq=True)
+        validate_subpage(FAQ, "https://kevinsmurdock.com/faq/", "FAQ | Kevin S. Murdock | Greenville, South Carolina", FAQ_PAGE_REQUIRED, failures, expect_faq=True, crumb_name="FAQ")
     check(OG.exists() and OG.read_bytes().startswith(b"\x89PNG"), "og-image.png missing or not a PNG")
     check(OG.stat().st_size < 400_000, "og image unexpectedly large")
     check((ROOT / "favicon.svg").exists(), "favicon missing")
