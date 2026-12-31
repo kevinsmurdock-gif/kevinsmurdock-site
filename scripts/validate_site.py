@@ -323,6 +323,19 @@ def meta(parser: Parser, *, name: str = "", prop: str = "") -> str:
     return ""
 
 
+# Google reads schema.org dateModified as an ISO 8601 date-time and flags a bare
+# date ("2026-11-10") as an invalid datetime in Search Console (Kevin PR SEO,
+# 2026-12-17). Each page states noon Eastern of its real edit day, with the zone,
+# and the day must equal that page's sitemap <lastmod>.
+DATETIME_ZONED = re.compile(r"^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$")
+
+
+def check_date_modified(value, day: str, label: str, check) -> None:
+    m = DATETIME_ZONED.match(value) if isinstance(value, str) else None
+    check(m is not None, f"{label} schema dateModified {value!r} is not a full date-time with a time zone")
+    check(bool(m) and m.group(1) == day, f"{label} schema dateModified {value!r} is not the real edit date {day}")
+
+
 def visible_text(html_fragment: str) -> str:
     text = re.sub(r"<[^>]+>", "", html_fragment)
     text = text.replace("&amp;", "&").replace("&rsquo;", "’").replace("&mdash;", "—").replace("&middot;", "·")
@@ -411,7 +424,7 @@ def validate_subpage(path: Path, canonical: str, expected_title: str, required: 
         check((page or {}).get("breadcrumb", {}).get("@id") == canonical + "#breadcrumb", f"{label} WebPage does not point to its breadcrumb")
     if page:
         check(page.get("url") == canonical, f"{label} WebPage url mismatch")
-        check(page.get("dateModified") == "2026-12-20", f"{label} schema dateModified is not the real edit date")
+        check_date_modified(page.get("dateModified"), "2026-12-20", label, check)
         check(page.get("description") == description, f"{label} WebPage description mismatch")
     if expect_faq:
         faq_page = next((node for node in graph if node.get("@type") == "FAQPage"), None)
@@ -519,7 +532,7 @@ def main() -> int:
         check("https://kevinsmurdock.com" not in same and "https://kevinsmurdock.com/" not in same, "canonical URL should not also be sameAs")
         check(all(not str(url).lower().endswith("rep-os.ai") for url in same), "RepOS URL in sameAs")
     if page:
-        check(page.get("dateModified") == "2026-11-10", "schema dateModified is not the real edit date")
+        check_date_modified(page.get("dateModified"), "2026-11-10", "index.html", check)
         check(page.get("description") == DESCRIPTION, "ProfilePage description mismatch")
 
     faq_page = next((node for node in graph if node.get("@type") == "FAQPage"), None)
