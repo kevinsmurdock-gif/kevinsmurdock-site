@@ -31,6 +31,9 @@
       "@type": "WebPage",
       "@id": "https://kevinsmurdock.com/about/#page",
       "url": "https://kevinsmurdock.com/about/",
+      "breadcrumb": {
+        "@id": "https://kevinsmurdock.com/about/#breadcrumb"
+      },
       "name": "About Kevin S. Murdock | Greenville, South Carolina",
       "description": "Kevin S. Murdock is a healthcare entrepreneur based in Greenville, South Carolina, and a member of The Citadel, Class of 1992.",
       "inLanguage": "en",
@@ -44,6 +47,24 @@
       "mainEntity": {
         "@id": "https://kevinsmurdock.com/#person"
       }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://kevinsmurdock.com/about/#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Home",
+          "item": "https://kevinsmurdock.com/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "About",
+          "item": "https://kevinsmurdock.com/about/"
+        }
+      ]
     },
     {
       "@type": "WebSite",
